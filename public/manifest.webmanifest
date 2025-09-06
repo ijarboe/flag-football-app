@@ -1,0 +1,9 @@
+{
+  "name": "Flag Football",
+  "short_name": "FlagFB",
+  "start_url": "/fan.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": []
+}

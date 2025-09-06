@@ -1,0 +1,8 @@
+/* Tailwind v4 – simplest form */
+@import "tailwindcss";
+
+/* Optional minimal reset that won't fight Tailwind */
+html, body, #root {
+  height: 100%;
+  margin: 0;
+}
