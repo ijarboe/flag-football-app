@@ -307,11 +307,13 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
       if (stats) stats.kickoffs++;
     }
 
-    // Process kick attempts
+    // Process kick attempts (both successful and failed)
     if (ev.kind === 'kick_attempt') {
       const stats = processPlayerStats(ev);
       if (stats) {
-        const kickType = (ev.payload as any).kickType;
+        // Access kickType property directly (same as main app)
+        const kickType = (ev as any).kickType;
+        
         if (kickType === 'xp') {
           stats.xpKickAttempts++;
         } else if (kickType === 'fg') {
@@ -320,13 +322,12 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
       }
     }
 
-    // Process extra point kicks
+    // Process successful extra point kicks
     if (ev.kind === 'score_xp_kick') {
       const stats = processPlayerStats(ev);
       if (stats) {
-        stats.xpKicks++;
-        stats.xpKickAttempts++;  // Each successful kick is also an attempt
-        stats.fieldGoals++; // Count XP kicks as field goals
+        stats.xpKicks++;  // Only count successful kicks
+        // Don't increment attempts here - they're counted in kick_attempt events
       }
     }
 
