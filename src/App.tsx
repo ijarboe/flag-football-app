@@ -128,6 +128,7 @@ interface GameState {
     away: { kickoffs: number; xpKicks: number; timeouts: number };
   };
   carries: Record<string, number>; // key: player.id -> count (per game)
+  flags: Record<string, number>; // key: player.id -> flag pulls (per game)
   events: GameEvent[]; // timeline
   remoteGameId?: string;   
   mode: "game" | "practice";
@@ -141,6 +142,7 @@ interface GameState {
 
 type EventKind =
   | "carry"
+  | "flag_pull"
   | "score_td"
   | "score_xp_kick"
   | "score_xp_runpass"
@@ -163,6 +165,7 @@ interface GameEventBase {
 }
 
 interface CarryEvent extends GameEventBase { kind: "carry"; playerId: string; playerName: string; playerNumber: string; }
+interface FlagPullEvent extends GameEventBase { kind: "flag_pull"; playerId: string; playerName: string; playerNumber: string; }
 interface ScoreEvent extends GameEventBase { kind: "score_td" | "score_xp_kick" | "score_xp_runpass"; playerId?: string; playerName?: string; playerNumber?: string; points: number; }
 interface PenaltyEvent extends GameEventBase { kind: "penalty"; playerId?: string; code: string; yards: number; }
 interface TimeoutEvent extends GameEventBase { kind: "timeout"; }
@@ -185,7 +188,7 @@ interface KickAttemptEvent extends GameEventBase {
 interface ViolationEvent extends GameEventBase { kind: "violation"; note: string }
 interface NoteEvent extends GameEventBase { kind: "note"; note: string }
 
-type GameEvent = (CarryEvent | ScoreEvent | PenaltyEvent | TimeoutEvent | KickoffEvent | KickAttemptEvent | ViolationEvent | NoteEvent) & {
+type GameEvent = (CarryEvent | FlagPullEvent | ScoreEvent | PenaltyEvent | TimeoutEvent | KickoffEvent | KickAttemptEvent | ViolationEvent | NoteEvent) & {
   synced?: boolean; // local-only flag
 };
 
@@ -309,6 +312,7 @@ export default function App() {
               away: { total: 0, tds: 0, xpKicks: 0, xpRunPass: 0 }
             };
             const newCarries: Record<string, number> = {};
+            const newFlags: Record<string, number> = {};
 
             // First pass: process events to reconstruct state
             latestEvents.forEach(ev => {
@@ -319,6 +323,11 @@ export default function App() {
               // Track carries
               if (ev.kind === 'carry' && ev.payload?.playerId) {
                 newCarries[ev.payload.playerId] = (newCarries[ev.payload.playerId] || 0) + 1;
+              }
+
+              // Track flag pulls
+              if (ev.kind === 'flag_pull' && ev.payload?.playerId) {
+                newFlags[ev.payload.playerId] = (newFlags[ev.payload.playerId] || 0) + 1;
               }
 
               // Track scores
@@ -384,6 +393,7 @@ export default function App() {
               ...currentGame,
               events,
               carries: newCarries,
+              flags: newFlags,
               scores: newScores,
               status: currentGame.status // preserve the existing status
             };
@@ -570,6 +580,7 @@ if (error) throw error;
       away: { kickoffs: 0, xpKicks: 0, timeouts: 2 },
     },
     carries: {},
+    flags: {},
     events: [],
     mode: "practice",
     remoteGameId: undefined,       // ensure there is no Supabase linkage
@@ -607,6 +618,7 @@ if (error) throw error;
         away: { kickoffs: 0, xpKicks: 0, timeouts: 2 }
       },
       carries: existingCarries || {},
+      flags: {},
       events: existingEvents || [],
       remoteGameId,
       mode: "game",
@@ -1156,6 +1168,42 @@ function GameScreen({ league, game, setGame }: { league: Roster[]; game: GameSta
     }
   };
 
+  const adjustFlag = async (team: TeamKey, p: Player, delta: 1 | -1) => {
+    console.log('[adjustFlag] Adjusting flag pull for:', { team, player: p, delta });
+    const key = p.id;
+    const currentFlags = game.flags[key] || 0;
+    const nextFlags = { ...game.flags };
+    nextFlags[key] = Math.max(0, currentFlags + delta);
+    
+    console.log('[adjustFlag] Flag update:', { 
+      playerId: key,
+      currentFlags,
+      newFlags: nextFlags[key],
+      delta
+    });
+    
+    setGame({
+      ...game,
+      flags: nextFlags
+    });
+
+    const ev: FlagPullEvent = {
+      ...mkBase(team),
+      kind: "flag_pull",
+      playerId: p.id,
+      playerName: p.name,
+      playerNumber: p.number,
+      team,
+    };
+
+    try {
+      await recordEvent(ev);
+      console.log('[adjustFlag] Successfully recorded flag pull event:', ev);
+    } catch (err) {
+      console.error('[adjustFlag] Error recording flag pull:', err);
+    }
+  };
+
   const teamLimits = (team: TeamKey) => team===home.team ? game.limits.home : game.limits.away;
   const setTeamLimits = (team: TeamKey, updater: (t: { kickoffs:number; xpKicks:number; timeouts:number })=>{ kickoffs:number; xpKicks:number; timeouts:number }) => {
     if (team===home.team) setGame({ ...game, limits: { ...game.limits, home: updater(game.limits.home) } });
@@ -1347,7 +1395,9 @@ ${roster.players.map((p, i) => `${i + 1}: ${p.name} (#${p.number})`).join('\n')}
           title={`Home – ${home.team}`}
           roster={home}
           carries={game.carries}
+          flags={game.flags}
           onCarry={(p, d) => adjustCarry(home.team, p, d)}
+          onFlag={(p, d) => adjustFlag(home.team, p, d)}
           limits={teamLimits(home.team)}
           onKickoff={()=>addKickoff(home.team)}
           onXPKick={()=>addXPKick(home.team)}
@@ -1361,7 +1411,9 @@ ${roster.players.map((p, i) => `${i + 1}: ${p.name} (#${p.number})`).join('\n')}
           title={`Away – ${away.team}`}
           roster={away}
           carries={game.carries}
+          flags={game.flags}
           onCarry={(p, d) => adjustCarry(away.team, p, d)}
+          onFlag={(p, d) => adjustFlag(away.team, p, d)}
           limits={teamLimits(away.team)}
           onKickoff={()=>addKickoff(away.team)}
           onXPKick={()=>addXPKick(away.team)}
@@ -1436,8 +1488,8 @@ ${roster.players.map((p, i) => `${i + 1}: ${p.name} (#${p.number})`).join('\n')}
   );
 }
 
-function TeamPanel({ title, roster, carries, onCarry, limits, onKickoff, onXPKick, onXPRunPass, onTimeout, onPenalty, onViolation }:{
-  title: string; roster: Roster; carries: Record<string,number>; onCarry:(p:Player, d:1|-1)=>void;
+function TeamPanel({ title, roster, carries, flags, onCarry, onFlag, limits, onKickoff, onXPKick, onXPRunPass, onTimeout, onPenalty, onViolation }:{
+  title: string; roster: Roster; carries: Record<string,number>; flags: Record<string,number>; onCarry:(p:Player, d:1|-1)=>void; onFlag:(p:Player, d:1|-1)=>void;
   limits:{ kickoffs:number; xpKicks:number; timeouts:number };
   onKickoff:()=>void; onXPKick:()=>void; onXPRunPass:()=>void; onTimeout:()=>void; onPenalty:()=>void; onViolation:()=>void;
 }){
@@ -1462,8 +1514,13 @@ function TeamPanel({ title, roster, carries, onCarry, limits, onKickoff, onXPKic
               <div className={`px-2 py-1 rounded ${((carries[p.id]||0)===0?"bg-slate-800":"bg-slate-700")}`}>{carries[p.id]||0} carries</div>
               <button className="px-2 py-1 bg-emerald-700 rounded" onClick={()=>onCarry(p,1)}>+</button>
             </div>
+            <div className="flex items-center gap-2 mt-1">
+              <button className="px-2 py-1 bg-slate-700 rounded" onClick={()=>onFlag(p,-1)}>-</button>
+              <div className={`px-2 py-1 rounded ${((flags[p.id]||0)===0?"bg-slate-800":"bg-red-700")}`}>{flags[p.id]||0} flags</div>
+              <button className="px-2 py-1 bg-red-600 rounded" onClick={()=>onFlag(p,1)}>+</button>
+            </div>
             <div className="text-xs mt-1">
-              <span className={(carries[p.id]||0)>=5?"text-amber-400":"text-slate-400"}>max 5</span>
+              <span className={(carries[p.id]||0)>=5?"text-amber-400":"text-slate-400"}>max 5 carries</span>
             </div>
           </div>
         ))}
@@ -1511,6 +1568,7 @@ function EventLog({ events, league }:{ events: GameEvent[]; league: Roster[] }){
 function EventText({ ev, nameById }:{ ev: GameEvent; nameById: (id?:string)=>string }){
   switch (ev.kind) {
     case "carry": return <span>Carry by <b>{nameById((ev as CarryEvent).playerId)}</b></span>;
+    case "flag_pull": return <span>Flag pull by <b>{nameById((ev as FlagPullEvent).playerId)}</b></span>;
     case "score_td": return <span>Touchdown (+6) - {ev.playerName || ev.playerNumber || 'Unknown player'}</span>;
     case "score_xp_kick": return <span>XP Kick (+2) - {ev.playerName || ev.playerNumber || 'Unknown player'}</span>;
     case "score_xp_runpass": return <span>XP Run/Pass (+1) - {ev.playerName || ev.playerNumber || 'Unknown player'}</span>;
@@ -1532,6 +1590,7 @@ function summarize(game: GameState, league: Roster[]) {
     number: string; 
     name: string; 
     carries: number;
+    flags: number;
     kickoffs: number;
     fieldGoals: number;
     kickAttempts: number;
@@ -1543,6 +1602,7 @@ function summarize(game: GameState, league: Roster[]) {
     number: p.number, 
     name: p.name, 
     carries: game.carries[p.id] || 0,
+    flags: game.flags[p.id] || 0,
     kickoffs: 0,
     fieldGoals: 0,
     kickAttempts: 0,
@@ -1585,6 +1645,7 @@ function summarize(game: GameState, league: Roster[]) {
   const needsCarry = Array.from(playersInGame.values()).filter(p => p.carries===0);
   const atMax = Array.from(playersInGame.values()).filter(p => p.carries>=5);
   const kickers = Array.from(playersInGame.values()).filter(p => p.kickoffs > 0 || p.kickAttempts > 0);
+  const flagPullers = Array.from(playersInGame.values()).filter(p => p.flags > 0);
 
   const score = { home: 0, away: 0 };
   game.events.forEach(ev => {
@@ -1596,7 +1657,7 @@ function summarize(game: GameState, league: Roster[]) {
     if (ev.kind === "score_xp_runpass") add(ev.team as TeamKey, 1);
   });
 
-  return { needsCarry, atMax, score, kickers };
+  return { needsCarry, atMax, score, kickers, flagPullers };
 }
 
 function CompliancePanel({ summary }:{ summary: ReturnType<typeof summarize> }){
@@ -1622,6 +1683,20 @@ function CompliancePanel({ summary }:{ summary: ReturnType<typeof summarize> }){
           {summary.atMax.length===0 ? <span className="text-slate-400 text-sm">None</span> : summary.atMax.map(p => (
             <span key={`${p.team}-${p.number}-${p.name}-${p.carries}`} className="text-xs bg-amber-700 rounded px-2 py-1">[{p.team}] #{p.number} {p.name} ({p.carries})</span>
           ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="text-slate-300 mb-1">Flag Pull Stats</div>
+        <div className="flex flex-wrap gap-2">
+          {summary.flagPullers.length === 0 ? 
+            <span className="text-slate-400 text-sm">No flags recorded</span> : 
+            summary.flagPullers.map(p => (
+              <span key={`${p.team}-${p.number}-${p.name}-${p.flags}`} className="text-xs bg-red-700 rounded px-2 py-1">
+                [{p.team}] #{p.number} {p.name} ({p.flags})
+              </span>
+            ))
+          }
         </div>
       </div>
 
@@ -2002,6 +2077,7 @@ function StartScheduledGame({ onStart, onStartExisting }: {
             away: { kickoffs: 0, xpKicks: 0, timeouts: 2 }
           },
           carries: {},
+          flags: {},
           events: [],
           scores: {
             home: { total: 0, tds: 0, xpKicks: 0, xpRunPass: 0 },
@@ -2036,6 +2112,7 @@ function StartScheduledGame({ onStart, onStartExisting }: {
 
       // Initialize state trackers for reconstruction
       const carries: Record<string, number> = {};
+      const flags: Record<string, number> = {};
       const scores = {
         home: { total: 0, tds: 0, xpKicks: 0, xpRunPass: 0 },
         away: { total: 0, tds: 0, xpKicks: 0, xpRunPass: 0 }
@@ -2052,6 +2129,11 @@ function StartScheduledGame({ onStart, onStartExisting }: {
         // Track carries
         if (ev.kind === 'carry' && ev.payload?.playerId) {
           carries[ev.payload.playerId] = (carries[ev.payload.playerId] || 0) + 1;
+        }
+
+        // Track flag pulls
+        if (ev.kind === 'flag_pull' && ev.payload?.playerId) {
+          flags[ev.payload.playerId] = (flags[ev.payload.playerId] || 0) + 1;
         }
 
         // Track timeouts
@@ -2152,6 +2234,7 @@ function StartScheduledGame({ onStart, onStartExisting }: {
         },
         events: processedEvents,
         carries,
+        flags: {},
         limits: {
           home: {
             kickoffs: limits.home.kickoffs,

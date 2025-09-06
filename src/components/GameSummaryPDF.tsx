@@ -112,14 +112,16 @@ const styles = StyleSheet.create({
     borderRightColor: '#000',
   },
   // Team summary table - more compact widths
-  widthTeam: { width: '25%' },
-  widthScore: { width: '15%' },
-  widthTD: { width: '15%' },
-  widthCarries: { width: '25%' },
+  widthTeam: { width: '20%' },
+  widthScore: { width: '12%' },
+  widthTD: { width: '12%' },
+  widthCarries: { width: '18%' },
+  widthFlags: { width: '18%' },
   widthTimeouts: { width: '20%' },
   // Player stats table - optimized for data density
-  widthPlayerName: { width: '30%' },
-  widthPlayerCarries: { width: '12%' },
+  widthPlayerName: { width: '28%' },
+  widthPlayerCarries: { width: '10%' },
+  widthPlayerFlags: { width: '10%' },
   widthPlayerTotalKicks: { width: '12%' },
   widthPlayerKickoff: { width: '12%' },
   widthPlayerFieldGoal: { width: '16%' },
@@ -148,12 +150,14 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
       score: 0,
       touchdowns: 0,
       carries: 0,
+      flags: 0,
       timeouts: 0,
     },
     away: {
       score: 0,
       touchdowns: 0,
       carries: 0,
+      flags: 0,
       timeouts: 0,
     }
   };
@@ -185,6 +189,8 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
       stats[team].score += points || 1;
     } else if (ev.kind === 'carry') {
       stats[team].carries++;
+    } else if (ev.kind === 'flag_pull') {
+      stats[team].flags++;
     } else if (ev.kind === 'timeout') {
       stats[team].timeouts++;
     }
@@ -217,6 +223,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
     number?: string;
     team: string;
     carries: number;
+    flags: number;
     touchdowns: number;
     kickoffs: number;
     fieldGoals: number;
@@ -262,6 +269,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
           number: playerNumber || '',  // Ensure empty string if no number
           team: teamsMap.get(eventData.team || '') || eventData.team || '',
           carries: 0,
+          flags: 0,
           touchdowns: 0,
           kickoffs: 0,
           fieldGoals: 0,
@@ -279,6 +287,12 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
     if (ev.kind === 'carry') {
       const stats = processPlayerStats(ev);
       if (stats) stats.carries++;
+    }
+
+    // Process flag pulls
+    if (ev.kind === 'flag_pull') {
+      const stats = processPlayerStats(ev);
+      if (stats) stats.flags++;
     }
 
     // Process touchdowns
@@ -340,6 +354,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
     })
     .sort((a, b) => {
       if (b.carries !== a.carries) return b.carries - a.carries;
+      if (b.flags !== a.flags) return b.flags - a.flags;
       return b.touchdowns - a.touchdowns;
     });
 
@@ -351,6 +366,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
     })
     .sort((a, b) => {
       if (b.carries !== a.carries) return b.carries - a.carries;
+      if (b.flags !== a.flags) return b.flags - a.flags;
       return b.touchdowns - a.touchdowns;
     });
     
@@ -402,6 +418,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
               <Text style={[styles.tableCell, styles.widthScore]}>Score</Text>
               <Text style={[styles.tableCell, styles.widthTD]}>TD</Text>
               <Text style={[styles.tableCell, styles.widthCarries]}>Carries</Text>
+              <Text style={[styles.tableCell, styles.widthFlags]}>Flag Pulls</Text>
               <Text style={[styles.tableCell, styles.widthTimeouts]}>Timeouts Used</Text>
             </View>
             
@@ -411,6 +428,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
               <Text style={[styles.tableCell, styles.widthScore]}>{stats.home.score}</Text>
               <Text style={[styles.tableCell, styles.widthTD]}>{stats.home.touchdowns}</Text>
               <Text style={[styles.tableCell, styles.widthCarries]}>{stats.home.carries}</Text>
+              <Text style={[styles.tableCell, styles.widthFlags]}>{stats.home.flags}</Text>
               <Text style={[styles.tableCell, styles.widthTimeouts]}>{stats.home.timeouts}</Text>
             </View>
             
@@ -420,6 +438,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
               <Text style={[styles.tableCell, styles.widthScore]}>{stats.away.score}</Text>
               <Text style={[styles.tableCell, styles.widthTD]}>{stats.away.touchdowns}</Text>
               <Text style={[styles.tableCell, styles.widthCarries]}>{stats.away.carries}</Text>
+              <Text style={[styles.tableCell, styles.widthFlags]}>{stats.away.flags}</Text>
               <Text style={[styles.tableCell, styles.widthTimeouts]}>{stats.away.timeouts}</Text>
             </View>
           </View>
@@ -430,6 +449,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
             <View style={[styles.tableRow, styles.tableHeader]}>
               <Text style={[styles.tableCell, styles.widthPlayerName]}>Player</Text>
               <Text style={[styles.tableCell, styles.widthPlayerCarries]}>Carries</Text>
+              <Text style={[styles.tableCell, styles.widthPlayerFlags]}>Flags</Text>
               <Text style={[styles.tableCell, styles.widthPlayerTotalKicks]}>Total Kicks</Text>
               <Text style={[styles.tableCell, styles.widthPlayerKickoff]}>Kickoff</Text>
               <Text style={[styles.tableCell, styles.widthPlayerFieldGoal]}>Field Goal (Made/Att)</Text>
@@ -442,6 +462,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
               <View key={i} style={styles.tableRow}>
                 <Text style={[styles.tableCell, styles.widthPlayerName]}>{player.name}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerCarries]}>{player.carries}</Text>
+                <Text style={[styles.tableCell, styles.widthPlayerFlags]}>{player.flags}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerTotalKicks]}>{player.kickoffs + player.xpKickAttempts}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerKickoff]}>{player.kickoffs}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerFieldGoal]}>{`${player.xpKicks}/${player.xpKickAttempts}`}</Text>
@@ -457,6 +478,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
             <View style={[styles.tableRow, styles.tableHeader]}>
               <Text style={[styles.tableCell, styles.widthPlayerName]}>Player</Text>
               <Text style={[styles.tableCell, styles.widthPlayerCarries]}>Carries</Text>
+              <Text style={[styles.tableCell, styles.widthPlayerFlags]}>Flags</Text>
               <Text style={[styles.tableCell, styles.widthPlayerTotalKicks]}>Total Kicks</Text>
               <Text style={[styles.tableCell, styles.widthPlayerKickoff]}>Kickoff</Text>
               <Text style={[styles.tableCell, styles.widthPlayerFieldGoal]}>Field Goal (Made/Att)</Text>
@@ -469,6 +491,7 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
               <View key={i} style={styles.tableRow}>
                 <Text style={[styles.tableCell, styles.widthPlayerName]}>{player.name}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerCarries]}>{player.carries}</Text>
+                <Text style={[styles.tableCell, styles.widthPlayerFlags]}>{player.flags}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerTotalKicks]}>{player.kickoffs + player.xpKickAttempts}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerKickoff]}>{player.kickoffs}</Text>
                 <Text style={[styles.tableCell, styles.widthPlayerFieldGoal]}>{`${player.xpKicks}/${player.xpKickAttempts}`}</Text>
