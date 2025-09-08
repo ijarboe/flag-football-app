@@ -256,14 +256,18 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
         return null;
       }
 
-      // Use playerId as part of the key if available, fallback to a combination of team and name/number
-      const key = playerId ? 
-        `${eventData.team}-${playerId}` : 
-        (playerName && playerNumber) ? 
-          `${eventData.team}-${playerName}-${playerNumber}` : 
+      // Use consistent key generation - ALWAYS use team-name-number to prevent duplicates
+      // This avoids issues where the same player has events with and without playerId
+      const key = (playerName && playerNumber) ? 
+        `${eventData.team}-${playerName}-${playerNumber}` : 
+        playerId ? 
+          `${eventData.team}-${playerId}` : 
           `${eventData.team}-${playerName || ""}-${playerNumber || ""}`;
       
+      console.log(`🔑 Player key generated: "${key}" for player: ${playerName} #${playerNumber} (team: ${eventData.team}, playerId: ${playerId})`);
+      
       if (!playerStats.has(key)) {
+        console.log(`👤 Creating new player stats for key: "${key}"`);
         playerStats.set(key, {
           name: playerName,
           number: playerNumber || '',  // Ensure empty string if no number
@@ -278,6 +282,8 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
           xpKickAttempts: 0,
           xpRunPass: 0
         });
+      } else {
+        console.log(`🔄 Using existing player stats for key: "${key}"`);
       }
       
       return playerStats.get(key)!;
@@ -309,25 +315,58 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
 
     // Process kick attempts (both successful and failed)
     if (ev.kind === 'kick_attempt') {
+      console.log("🔥 FOUND KICK ATTEMPT EVENT:", ev);
+      console.log("🔍 FULL EVENT PROPERTIES:", Object.keys(ev));
+      console.log("🔍 EVENT VALUES:", JSON.stringify(ev, null, 2));
+      
       const stats = processPlayerStats(ev);
       if (stats) {
-        // Access kickType property directly (same as main app)
-        const kickType = (ev as any).kickType;
+        // Access kickType - try multiple possible locations
+        const directKickType = (ev as any).kickType;
+        const payloadKickType = (ev as any).payload?.kickType;
+        const nestedKickType = (ev as any).event_data?.kickType;
+        const eventKickType = (ev as any).data?.kickType;
+        const kickType = directKickType || payloadKickType || nestedKickType || eventKickType;
+        
+        console.log('🏈 PDF Kick attempt processing:', {
+          eventId: ev.id,
+          directKickType,
+          payloadKickType,
+          nestedKickType,
+          eventKickType,
+          finalKickType: kickType,
+          playerName: stats.name,
+          beforeAttempts: stats.xpKickAttempts
+        });
         
         if (kickType === 'xp') {
           stats.xpKickAttempts++;
+          console.log(`✅ Incremented XP attempts for ${stats.name}, now: ${stats.xpKickAttempts}`);
         } else if (kickType === 'fg') {
           stats.fieldGoalAttempts++;
+          console.log(`✅ Incremented FG attempts for ${stats.name}, now: ${stats.fieldGoalAttempts}`);
+        } else {
+          console.log(`❌ Unknown kick type: ${kickType}, checking if we should default to 'xp'`);
+          // Default to XP if we can't determine the type since most kicks are XP attempts
+          stats.xpKickAttempts++;
+          console.log(`✅ Defaulted to XP attempt for ${stats.name}, now: ${stats.xpKickAttempts}`);
         }
+      } else {
+        console.log("❌ Could not process player stats for kick attempt");
       }
     }
 
     // Process successful extra point kicks
     if (ev.kind === 'score_xp_kick') {
+      console.log("🎯 FOUND SCORE XP KICK EVENT:", ev);
       const stats = processPlayerStats(ev);
       if (stats) {
+        const beforeMade = stats.xpKicks;
         stats.xpKicks++;  // Only count successful kicks
+        console.log(`✅ Incremented XP made for ${stats.name}, was: ${beforeMade}, now: ${stats.xpKicks}`);
         // Don't increment attempts here - they're counted in kick_attempt events
+      } else {
+        console.log("❌ Could not process player stats for XP kick");
       }
     }
 
@@ -377,6 +416,16 @@ export function GameSummaryPDF({ game, events, teamsMap }: GameSummaryProps) {
     awayPlayersCount: awayPlayers.length,
     homeTeam: homeName,
     awayTeam: awayName
+  });
+  
+  console.log("📊 HOME TEAM FINAL STATS:");
+  homePlayers.forEach((player, index) => {
+    console.log(`${index + 1}. ${player.name} #${player.number} - Carries: ${player.carries}, Flags: ${player.flags}, TDs: ${player.touchdowns}, Kicks: ${player.xpKicks}/${player.xpKickAttempts}`);
+  });
+  
+  console.log("📊 AWAY TEAM FINAL STATS:");
+  awayPlayers.forEach((player, index) => {
+    console.log(`${index + 1}. ${player.name} #${player.number} - Carries: ${player.carries}, Flags: ${player.flags}, TDs: ${player.touchdowns}, Kicks: ${player.xpKicks}/${player.xpKickAttempts}`);
   });
 
   return (
