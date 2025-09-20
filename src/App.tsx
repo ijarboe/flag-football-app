@@ -70,7 +70,12 @@ async function normalizeEventForInsert(ev: any, supabase: any) {
 
 type TeamKey = "Colts" | "Bears" | "Vikings" | (string & {});
 
-interface Player { id: string, number: string, name: string }
+interface Player { 
+  id: string, 
+  number: string, 
+  name: string,
+  originalTeam?: TeamKey  // Track original team for guest players
+}
 interface Coach { name: string }
 
 interface Roster { team: TeamKey, players: Player[], coaches: Coach[] }
@@ -79,6 +84,15 @@ interface GameSetup {
   homeTeam: TeamKey | "",
   awayTeam: TeamKey | "",
   startTimeISO?: string // when game actually starts
+}
+
+interface GuestPlayerAssignment {
+  id: string;
+  game_id: string;
+  player_id: string;
+  temporary_team_id: string;
+  original_team_id: string;
+  created_at: string;
 }
 
 type Half = 1 | 2;
@@ -757,6 +771,74 @@ function SetupScreen({
     setLeague(league.map(r => r.team===team ? { ...r, players: [...r.players, { id: uid(team.toLowerCase()), name, number }] } : r));
   };
 
+  const addGuestPlayer = (toTeam: TeamKey) => {
+    // Get all available players from other teams
+    const availableTeams = league.filter(r => r.team !== toTeam);
+    if (availableTeams.length === 0) {
+      alert("No other teams available for guest players");
+      return;
+    }
+
+    // Show team selection
+    const teamOptions = availableTeams.map((team, index) => `${index + 1}: ${team.team} (${team.players.length} players)`).join('\n');
+    const teamChoice = prompt(`Select source team:\n${teamOptions}`);
+    if (!teamChoice) return;
+
+    const teamIndex = parseInt(teamChoice) - 1;
+    const sourceTeam = availableTeams[teamIndex];
+    if (!sourceTeam) {
+      alert("Invalid team selection");
+      return;
+    }
+
+    // Show player selection from source team
+    const playerOptions = sourceTeam.players.map((p, index) => `${index + 1}: ${p.name} #${p.number}`).join('\n');
+    const playerChoice = prompt(`Select player from ${sourceTeam.team}:\n${playerOptions}`);
+    if (!playerChoice) return;
+
+    const playerIndex = parseInt(playerChoice) - 1;
+    const selectedPlayer = sourceTeam.players[playerIndex];
+    if (!selectedPlayer) {
+      alert("Invalid player selection");
+      return;
+    }
+
+    // Create guest player (preserves original ID and adds originalTeam)
+    const guestPlayer: Player = {
+      ...selectedPlayer,
+      originalTeam: sourceTeam.team
+    };
+
+    // Add to target team roster
+    setLeague(league.map(r => 
+      r.team === toTeam ? 
+        { ...r, players: [...r.players, guestPlayer] } : 
+        r
+    ));
+
+    alert(`${selectedPlayer.name} #${selectedPlayer.number} added as guest player to ${toTeam} (stats will remain with ${sourceTeam.team})`);
+  };
+
+  const removeGuestPlayers = (team: TeamKey) => {
+    const roster = league.find(r => r.team === team);
+    if (!roster) return;
+
+    const guestCount = roster.players.filter(p => p.originalTeam).length;
+    if (guestCount === 0) {
+      alert("No guest players to remove");
+      return;
+    }
+
+    if (confirm(`Remove all ${guestCount} guest player(s) from ${team}?`)) {
+      setLeague(league.map(r => 
+        r.team === team ? 
+          { ...r, players: r.players.filter(p => !p.originalTeam) } : 
+          r
+      ));
+      alert(`Removed ${guestCount} guest player(s) from ${team}`);
+    }
+  };
+
   
 
   // --- Merge helpers ---
@@ -780,6 +862,8 @@ function mergePlayers(existing: Player[], incoming: Player[]): Player[] {
         id: inc.id || cur.id,
         name: inc.name?.trim() || cur.name,
         number: inc.number?.trim() || cur.number,
+        // preserve originalTeam field for guest players
+        originalTeam: cur.originalTeam
       });
     } else {
       map.set(key, { id: inc.id, name: inc.name?.trim() || "", number: inc.number?.trim() || "" });
@@ -872,7 +956,8 @@ async function syncRostersFromSupabase() {
           const number = String(p.number ?? "").trim();
           if (!name || !number) throw new Error(`Bad player entry on team ${t.team}`);
           const id = String(p.id ?? `${String(t.team).slice(0,3).toLowerCase()}-${number}`);
-          return { id, name, number } as Player;
+          const originalTeam = p.originalTeam ? String(p.originalTeam) as TeamKey : undefined;
+          return { id, name, number, originalTeam } as Player;
         }) : [];
         const coaches = Array.isArray(t.coaches) ? t.coaches.map((c:any)=>({ name: String(c.name||"") })) : [];
         return { team: t.team as TeamKey, players, coaches } as Roster;
@@ -931,18 +1016,46 @@ async function syncRostersFromSupabase() {
         </div>
         
 
+        <div className="mb-4 p-3 rounded bg-blue-900/30 border border-blue-700">
+          <div className="text-sm text-blue-300 mb-1">
+            <strong>Guest Players:</strong> Add players from other teams temporarily. 
+            Their stats will remain tied to their original team.
+          </div>
+          <div className="text-xs text-blue-400">
+            Guest players appear in orange with their original team in parentheses.
+          </div>
+        </div>
+
         <div className="space-y-4">
-          {league.map(r => (
-            <div key={r.team} className="border border-slate-700 rounded-lg">
-              <div className="flex justify-between items-center px-3 py-2 bg-slate-700/40">
-                <div className="font-semibold">{r.team}</div>
-                <button className="text-sm px-2 py-1 rounded bg-slate-700" onClick={()=>addPlayer(r.team)}>+ Player</button>
+          {league.map(r => {
+            const guestCount = r.players.filter(p => p.originalTeam).length;
+            return (
+              <div key={r.team} className="border border-slate-700 rounded-lg">
+                <div className="flex justify-between items-center px-3 py-2 bg-slate-700/40">
+                  <div className="flex items-center gap-3">
+                    <span className="font-semibold">{r.team}</span>
+                    {guestCount > 0 && <span className="text-xs text-orange-400">({guestCount} guest{guestCount > 1 ? 's' : ''})</span>}
+                  </div>
+                  <div className="flex gap-2">
+                    <button className="text-sm px-2 py-1 rounded bg-slate-700" onClick={()=>addPlayer(r.team)}>+ Player</button>
+                    <button className="text-sm px-2 py-1 rounded bg-orange-600" onClick={()=>addGuestPlayer(r.team)}>+ Guest</button>
+                    {guestCount > 0 && (
+                      <button className="text-sm px-2 py-1 rounded bg-red-600" onClick={()=>removeGuestPlayers(r.team)}>Remove Guests</button>
+                    )}
+                  </div>
+                </div>
+                <div className="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2 text-sm">
+                  {r.players.map(p => (
+                    <div key={p.id} className="flex items-center gap-2">
+                      <span className="text-slate-400">#{p.number}</span>
+                      <span className={p.originalTeam ? "text-orange-300" : ""}>{p.name}</span>
+                      {p.originalTeam && <span className="text-xs text-orange-400">({p.originalTeam})</span>}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2 text-sm">
-                {r.players.map(p => <div key={p.id} className="flex items-center gap-2"><span className="text-slate-400">#{p.number}</span><span>{p.name}</span></div>)}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {/* --- Create Game (Supabase) --- */}
         <div className="bg-slate-800 rounded-xl p-4">
@@ -950,6 +1063,7 @@ async function syncRostersFromSupabase() {
 
           <CreateGameForm
             teamOptions={league.map(l => l.team)}
+            league={league}
             onCreated={(g) => alert(`Game created: ${g.id}`)}
           />
         </div>
@@ -1508,7 +1622,10 @@ function TeamPanel({ title, roster, carries, flags, onCarry, onFlag, limits, onK
         {roster.players.map(p => (
           <div key={p.id} className="bg-slate-900 rounded-lg p-2">
             <div className="text-sm text-slate-400">#{p.number}</div>
-            <div className="font-medium">{p.name}</div>
+            <div className={`font-medium ${p.originalTeam ? "text-orange-300" : ""}`}>
+              {p.name}
+              {p.originalTeam && <div className="text-xs text-orange-400">({p.originalTeam})</div>}
+            </div>
             <div className="flex items-center gap-2 mt-2">
               <button className="px-2 py-1 bg-slate-700 rounded" onClick={()=>onCarry(p,-1)}>-</button>
               <div className={`px-2 py-1 rounded ${((carries[p.id]||0)===0?"bg-slate-800":"bg-slate-700")}`}>{carries[p.id]||0} carries</div>
@@ -1598,7 +1715,7 @@ function summarize(game: GameState, league: Roster[]) {
   }>();
   
   const addTeam = (r: Roster) => r.players.forEach(p => playersInGame.set(p.id, { 
-    team: r.team, 
+    team: p.originalTeam || r.team,  // Use original team for guest players, current team for regular players
     number: p.number, 
     name: p.name, 
     carries: game.carries[p.id] || 0,
@@ -1712,6 +1829,49 @@ function CompliancePanel({ summary }:{ summary: ReturnType<typeof summarize> }){
       </div>
     </div>
   );
+}
+
+// ---------- Guest Player Database Operations ----------
+
+async function saveGuestPlayerAssignments(gameId: string, guestPlayers: Player[]) {
+  try {
+    // Get all team IDs first
+    const { data: teams } = await supabase
+      .from("teams")
+      .select("id,name");
+    
+    if (!teams) throw new Error("Could not fetch teams");
+    
+    const teamIdMap = new Map(teams.map(t => [t.name, t.id]));
+    
+    // Prepare guest player assignments
+    const assignments = guestPlayers.map(player => ({
+      game_id: gameId,
+      player_id: player.id,
+      temporary_team_id: teamIdMap.get(player.originalTeam!),
+      original_team_id: teamIdMap.get(player.originalTeam!)
+    }));
+
+    // Insert all guest player assignments
+    const { error } = await supabase
+      .from("guest_player_assignments")
+      .insert(assignments);
+
+    if (error) throw error;
+  } catch (error) {
+    console.error('Error saving guest player assignments:', error);
+    throw error;
+  }
+}
+
+async function loadGuestPlayerAssignments(gameId: string): Promise<GuestPlayerAssignment[]> {
+  const { data, error } = await supabase
+    .from("guest_player_assignments")
+    .select("*")
+    .eq("game_id", gameId);
+
+  if (error) throw error;
+  return data || [];
 }
 
 // ---------- Export (CSV / JSON backup) ----------
@@ -1834,8 +1994,10 @@ function ExportButtons({ league, game }:{ league:Roster[]; game: GameState | nul
 function CreateGameForm({
   teamOptions,
   onCreated,
+  league,
 }: {
   teamOptions: string[];
+  league: Roster[];
   onCreated?: (game: { id: string; home_team: string; away_team: string }) => void;
 }) {
   const [home, setHome] = useState<string>("");
@@ -1878,6 +2040,20 @@ function CreateGameForm({
         .single();
 
       if (error) throw error;
+
+      // Find any guest players in the teams and save their assignments
+      const homeTeam = league.find((r: Roster) => r.team === home);
+      const awayTeam = league.find((r: Roster) => r.team === away);
+      
+      const guestPlayers = [
+        ...(homeTeam?.players.filter((p: Player) => p.originalTeam) || []),
+        ...(awayTeam?.players.filter((p: Player) => p.originalTeam) || [])
+      ];
+
+      if (guestPlayers.length > 0) {
+        await saveGuestPlayerAssignments(data.id, guestPlayers);
+      }
+
       onCreated?.({
         id: data!.id,
         home_team: home,  // Use the team names instead of IDs
